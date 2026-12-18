@@ -57,3 +57,37 @@ jobs:
       - name: Удалить тестовый стенд
         if: always()
         run: docker compose down --volumes
+
+  sast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Установить анализаторы
+        run: |
+          mkdir -p reports
+          python -m pip install -r security/requirements.txt
+      - name: Bandit — код приложения
+        run: bandit -r flaskr wsgi.py -f json -o reports/bandit.json --exit-zero
+      - name: Semgrep — Python, Flask, шаблоны и SQL
+        if: success() || failure()
+        run: |
+          semgrep scan --metrics=off --disable-version-check --strict \
+            --config p/python --config p/flask --config security/semgrep.yml \
+            --json-output reports/semgrep.json flaskr wsgi.py
+      - name: Сводка и проверка полноты отчётов
+        if: success() || failure()
+        run: python security/summary.py >> "$GITHUB_STEP_SUMMARY"
+      - name: Сохранить отчёты SAST
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sast-reports
+          path: reports/*.json
+          if-no-files-found: error
+          retention-days: 30

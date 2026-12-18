@@ -1,0 +1,22 @@
+rules:
+  - id: jinja-unsafe-output
+    languages: [generic]
+    paths:
+      include: ["*.html"]
+    severity: WARNING
+    message: Проверьте отключение экранирования Jinja для данных пользователя.
+    pattern-regex: '\|\s*safe\b|\{%[-+]?\s*autoescape\s+(?:false|False|0)\b'
+  - id: dynamic-script-in-template
+    languages: [generic]
+    paths:
+      include: ["*.html"]
+    severity: WARNING
+    message: Проверьте передачу данных Jinja в JavaScript и используйте безопасную сериализацию.
+    pattern-regex: '(?is)(?:\bon\w+\s*=\s*["''][^"''<>]*|<script\b[^>]*>[^<]*)\{\{'
+  - id: sqlite-extension-loading
+    languages: [generic]
+    paths:
+      include: ["*.sql"]
+    severity: WARNING
+    message: Проверьте необходимость загрузки расширений SQLite.
+    pattern-regex: '(?i)\bload_extension\s*\('
