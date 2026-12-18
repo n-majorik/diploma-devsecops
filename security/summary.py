@@ -1,5 +1,6 @@
 """Summarize scanner output and fail if coverage is incomplete."""
 import json
+import sys
 from pathlib import Path
 
 
@@ -27,7 +28,9 @@ check_coverage("Semgrep", semgrep["paths"]["scanned"], python_files | templates 
 
 print("## Статический анализ")
 print(f"Проверено файлов Python — {len(python_files)}, HTML — {len(templates)}, SQL — {len(sql_files)}.")
-print(f"\nНаходки Bandit — {len(bandit['results'])}, Semgrep — {len(semgrep['results'])}.")
+counts = f"Находки Bandit — {len(bandit['results'])}, Semgrep — {len(semgrep['results'])}."
+print(f"\n{counts}")
+print(f"::notice title=SAST::{counts}", file=sys.stderr)
 for item in bandit["results"]:
     print(f"- Bandit {item['test_id']} ({item['issue_severity']}) — {item['filename']}:{item['line_number']}")
 for item in semgrep["results"]:
