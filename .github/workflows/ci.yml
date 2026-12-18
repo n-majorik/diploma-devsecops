@@ -1,0 +1,59 @@
+name: Проверка Flaskr
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Установить зависимости и запустить тесты
+        run: |
+          python -m pip install -r requirements.txt ".[test]"
+          python -m pytest -q
+
+  container:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Создать временный ключ сессии
+        run: |
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          echo "FLASK_SECRET_KEY=$secret" >> "$GITHUB_ENV"
+      - name: Собрать образ и запустить Flaskr
+        run: docker compose up --build --wait --wait-timeout 90
+      - name: Проверить регистрацию, вход и сохранность записи
+        run: |
+          base=http://127.0.0.1:8000
+          cookies="$RUNNER_TEMP/cookies"
+          credentials="username=ci&password=$(openssl rand -hex 16)"
+          curl -fsS -o /dev/null -d "$credentials" "$base/auth/register"
+          curl -fsS -o /dev/null -c "$cookies" -d "$credentials" "$base/auth/login"
+          curl -fsS -o /dev/null -b "$cookies" -d 'title=ci-post&body=persistence-check' "$base/create"
+          curl -fsS "$base/" | grep -F 'persistence-check'
+          docker compose up --force-recreate --wait --wait-timeout 90
+          curl -fsS "$base/" | grep -F 'persistence-check'
+      - name: Показать журнал при ошибке
+        if: failure()
+        run: docker compose logs
+      - name: Удалить тестовый стенд
+        if: always()
+        run: docker compose down --volumes

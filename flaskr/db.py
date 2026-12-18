@@ -32,6 +32,12 @@ def close_db(e=None):
 
 def init_db():
     """Clear existing data and create new tables."""
+    get_db().executescript("DROP TABLE IF EXISTS post; DROP TABLE IF EXISTS user;")
+    ensure_schema()
+
+
+def ensure_schema():
+    """Create missing tables without resetting existing data."""
     db = get_db()
 
     with current_app.open_resource("schema.sql") as f:

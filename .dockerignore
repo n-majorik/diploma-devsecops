@@ -1,0 +1,8 @@
+*
+!flaskr/
+!flaskr/**
+!wsgi.py
+!requirements.txt
+!LICENSE.txt
+**/__pycache__/
+**/*.pyc
