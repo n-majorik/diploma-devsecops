@@ -51,3 +51,20 @@ def test_incomplete_scan(reports):
     assert evaluate(reports, SUCCESS)["decision"] == "BLOCK"
     path.unlink()
     assert evaluate(reports, SUCCESS)["decision"] == "BLOCK"
+
+
+@pytest.mark.parametrize("scanner, payload", [
+    ("bandit", {"errors": [], "results": [{"issue_severity": "HIGH"}]}),
+    ("semgrep", {"errors": [], "results": [{"extra": {"severity": "ERROR"}}]}),
+    ("trivy-image", {"Results": [{"Vulnerabilities": [{"Severity": "CRITICAL"}]}]}),
+    ("trivy-config", {"Results": [{"Misconfigurations": [
+        {"ID": "demo", "Status": "FAIL", "Severity": "HIGH"}
+    ]}]}),
+    ("pip-audit", {"dependencies": [{"vulns": [{"id": "test"}]}]}),
+])
+def test_other_scanners_block(reports, scanner, payload):
+    (reports / f"{scanner}.json").write_text(json.dumps(payload))
+    result = evaluate(reports, SUCCESS)
+    assert result["decision"] == "BLOCK"
+    assert not result["errors"]
+    assert result["recommendations"]

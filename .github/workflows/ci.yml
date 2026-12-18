@@ -124,19 +124,20 @@ jobs:
         with:
           python-version: "3.11"
       - name: Установить анализаторы
+        id: tools
         run: |
           mkdir -p reports
           python -m pip install -r security/requirements.txt
       - name: Bandit — код приложения
         run: bandit -r flaskr wsgi.py -f json -o reports/bandit.json --exit-zero
       - name: Semgrep — Python, Flask, шаблоны и SQL
-        if: success() || failure()
+        if: always() && steps.tools.outcome == 'success'
         run: |
           semgrep scan --metrics=off --disable-version-check --strict \
             --config p/python --config p/flask --config security/semgrep.yml \
             --json-output reports/semgrep.json flaskr wsgi.py
       - name: Сводка и проверка полноты отчётов
-        if: success() || failure()
+        if: always() && steps.tools.outcome == 'success'
         run: python security/summary.py >> "$GITHUB_STEP_SUMMARY"
       - name: Сохранить отчёты SAST
         if: always()
