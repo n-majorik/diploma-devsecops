@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Trivy 0.77.0
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -76,6 +80,21 @@ jobs:
       - name: Остановить ZAP
         if: always()
         run: docker rm -f zap
+      - name: Проверить собранный образ Flaskr в Trivy
+        run: |
+          mkdir -p reports
+          docker save "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q web)")" -o "$RUNNER_TEMP/flaskr.tar"
+          docker run --rm -v "$RUNNER_TEMP/flaskr.tar:/flaskr.tar:ro" "$TRIVY_IMAGE" \
+            image --input /flaskr.tar --scanners vuln --format json > reports/trivy-image.json
+          python3 security/checks.py image
+      - name: Сохранить отчёт по образу
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-report
+          path: reports/trivy-image.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Показать журнал при ошибке
         if: failure()
         run: docker compose logs
@@ -113,6 +132,47 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sast-reports
+          path: reports/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  security-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Проверить историю Git в Gitleaks
+        run: |
+          mkdir -p reports
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$PWD/reports:/out" -w /repo \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --log-opts="--all" --redact=100 --exit-code 0 --report-format json \
+            --report-path /out/gitleaks.json .
+      - name: Проверить конфигурацию проекта в Trivy
+        if: success() || failure()
+        run: |
+          docker run --rm -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
+            config --format json --include-non-failures /src > reports/trivy-config.json
+      - name: Проверить зависимости приложения в pip-audit
+        if: success() || failure()
+        run: |
+          python -m pip install pip-audit==2.10.1
+          status=0
+          python -m pip_audit -r requirements.txt --no-deps --disable-pip --strict \
+            --format json --output reports/pip-audit.json || status=$?
+          python security/checks.py repository "$status"
+      - name: Сохранить отчёты проверок репозитория
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-reports
           path: reports/*.json
           if-no-files-found: error
           retention-days: 30
