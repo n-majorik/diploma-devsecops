@@ -57,11 +57,11 @@ def findings(name, data):
         field = "Misconfigurations" if config else "Vulnerabilities"
         for target in data["Results"]:
             for entry in target.get(field, []):
-                if config and entry["Status"] != "FAIL":
+                if config and entry.get("Status", "FAIL") != "FAIL":
                     continue
                 if config:
                     advice = "Проверить параметр из trivy-config.json и применить указанное в Resolution исправление."
-                    if entry["ID"] == "DS-0026":
+                    if entry.get("ID") == "DS-0026":
                         advice = "Добавить HEALTHCHECK в Dockerfile для запуска образа вне Compose."
                 else:
                     advice = "Обновить пакет или базовый образ с учётом FixedVersion из trivy-image.json."
@@ -83,7 +83,8 @@ def evaluate(directory, jobs):
                 if tip:
                     advice.add(tip)
             counts[name] = dict(levels)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"::error title=Security Gateway::{name}.json — {type(error).__name__}")
             errors.append(name + ".json")
     if errors:
         advice.add("Проверить журналы обязательных заданий и повторить запуск с полными отчётами.")
@@ -113,4 +114,9 @@ if __name__ == "__main__":
     (output / "decision.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
     (output / "summary.md").write_text(markdown(result))
     print("::notice title=Security Gateway::" + result["decision"])
+    if result["errors"]:
+        print("::error title=Обязательные проверки::" + ", ".join(result["errors"]))
+    for scanner, levels in result["counts"].items():
+        for level in sorted(BLOCK.intersection(levels)):
+            print(f"::error title={scanner}::{level} — {levels[level]}")
     raise SystemExit(result["decision"] != "ALLOW")
