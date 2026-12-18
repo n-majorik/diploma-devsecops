@@ -18,9 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - &source
+        name: Получить исходники по SHA запуска
+        run: |
+          curl -fsSL --retry 4 --retry-all-errors --max-time 60 \
+            "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" \
+            -o "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -34,9 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *source
       - name: Создать временный ключ сессии
         run: |
           secret=$(openssl rand -hex 32)
@@ -117,9 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *source
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -201,9 +201,7 @@ jobs:
         {"test":"${{ needs.test.result }}","sast":"${{ needs.sast.result }}",
         "security-checks":"${{ needs.security-checks.result }}","container":"${{ needs.container.result }}"}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *source
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: "*-report*"
@@ -214,7 +212,14 @@ jobs:
         run: python3 security/gateway.py
       - name: Вывести решение и рекомендации
         if: always()
-        run: cat gateway/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ ! -s gateway/summary.md ]; then
+            mkdir -p gateway
+            echo '<!-- flaskr-security-gateway -->' > gateway/summary.md
+            echo '## Security Gateway · BLOCK' >> gateway/summary.md
+            echo 'Сбой шлюза. Проверьте загрузку исходников и отчётов в журнале задания.' >> gateway/summary.md
+          fi
+          cat gateway/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Проверить блокировку на копии отчётов
         run: |
           demo=$(mktemp -d)
