@@ -17,7 +17,7 @@ def trivy_counts(name, field):
         entry["Severity"]
         for result in results
         for entry in result.get(field, [])
-        if entry.get("Status", "FAIL") == "FAIL"
+        if field == "Vulnerabilities" or entry.get("Status", "FAIL") == "FAIL"
     )
     return ", ".join(f"{level}: {counts[level]}" for level in
                      ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"))

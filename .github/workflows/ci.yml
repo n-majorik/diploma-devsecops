@@ -220,25 +220,9 @@ jobs:
             echo 'Сбой шлюза. Проверьте загрузку исходников и отчётов в журнале задания.' >> gateway/summary.md
           fi
           cat gateway/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Проверить блокировку на копии отчётов
-        run: |
-          demo=$(mktemp -d)
-          cp -r reports "$demo/"
-          cd "$demo"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          path = Path("zap.json")
-          data = json.loads(path.read_text())
-          data["alerts"].append({"risk": "High", "pluginId": "demo"})
-          path.write_text(json.dumps(data))
-          PY
-          status=0
-          python3 "$GITHUB_WORKSPACE/security/gateway.py" > demo.log || status=$?
-          test "$status" = 1
-          jq -e '.decision == "BLOCK" and .errors == [] and .counts.zap.HIGH >= 1' gateway/decision.json
-          cp gateway/decision.json "$GITHUB_WORKSPACE/gateway/demo-high.json"
-          echo "::notice title=Тест Security Gateway::High → BLOCK"
+      - name: Проверить ALLOW и BLOCK на учебных данных
+        if: always() && hashFiles('security/demo.py') != ''
+        run: python3 security/demo.py
       - name: Сохранить решение и рекомендации
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

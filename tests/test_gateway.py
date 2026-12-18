@@ -68,3 +68,18 @@ def test_other_scanners_block(reports, scanner, payload):
     assert result["decision"] == "BLOCK"
     assert not result["errors"]
     assert result["recommendations"]
+
+
+def test_image_count_includes_package_statuses(tmp_path, monkeypatch):
+    from security.checks import trivy_counts
+
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    data = {"Results": [{"Vulnerabilities": [
+        {"Status": "affected", "Severity": "HIGH"},
+        {"Status": "fixed", "Severity": "UNKNOWN"},
+    ]}]}
+    (folder / "trivy-image.json").write_text(json.dumps(data))
+    counts = trivy_counts("trivy-image", "Vulnerabilities")
+    assert "HIGH: 1" in counts and "UNKNOWN: 1" in counts
