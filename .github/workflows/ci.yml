@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
+      - name: Проверить сценарии развёртывания
+        run: |
+          bash -n deploy/setup.sh
+          bash -n deploy/flaskr-deploy
       - name: Установить зависимости и запустить тесты
         run: |
           python -m pip install -r requirements.txt ".[test]"
@@ -282,6 +286,12 @@ jobs:
           tag="ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA"
           docker tag "flaskr:$GITHUB_SHA" "$tag"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$tag"
-          docker manifest inspect "$tag" > /dev/null
-          echo "::notice title=GHCR::$tag"
+          for delay in 0 10 30; do
+            sleep "$delay"
+            if docker push "$tag" && docker manifest inspect "$tag" > /dev/null; then
+              echo "::notice title=GHCR::$tag"
+              exit 0
+            fi
+          done
+          echo "::error::Не удалось опубликовать и проверить $tag"
+          exit 1

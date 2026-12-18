@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+repo=n-majorik/diploma-devsecops
+head_sha() {
+    git ls-remote --exit-code "https://github.com/$repo.git" refs/heads/main | cut -f1
+}
+sha=$(head_sha)
+[[ $sha =~ ^[a-f0-9]{40}$ ]]
+tag="ghcr.io/$repo:$sha"
+current=$(docker inspect -f '{{.Config.Image}}' flaskr 2>/dev/null || true)
+healthy() {
+    [[ $(docker inspect -f '{{.State.Health.Status}}' flaskr 2>/dev/null) == healthy ]] &&
+        curl -fsS --max-time 4 http://127.0.0.1:8000/ >/dev/null
+}
+if [[ "$current" == "$tag" ]] && healthy; then exit 0; fi
+# A blocked or pending pipeline has no image. Never substitute another tag.
+docker pull "$tag"
+[[ $(head_sha) == "$sha" ]] || exit 0
+docker image inspect -f '{{json .RepoDigests}}' "$tag"
+if [[ -n $current ]]; then
+    docker stop flaskr
+    docker rename flaskr flaskr-old || { docker start flaskr; exit 1; }
+fi
+rollback() {
+    docker rm -f flaskr >/dev/null 2>&1 || true
+    if [[ -n $current ]]; then
+        docker rename flaskr-old flaskr
+        docker start flaskr
+    fi
+}
+trap rollback EXIT
+docker run -d --name flaskr --restart unless-stopped --env-file /etc/flaskr/server.env \
+    --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+    --memory 512m --pids-limit 128 --log-opt max-size=5m --log-opt max-file=3 \
+    --health-interval=5s --health-timeout=4s -v flaskr-data:/data -p 127.0.0.1:8000:8000 "$tag"
+for attempt in {1..20}; do
+    if healthy; then
+        trap - EXIT
+        echo "Flaskr ready: $sha"
+        if [[ -n $current ]]; then
+            docker rm flaskr-old
+            if [[ $current == ghcr.io/$repo:* && $current != "$tag" ]]; then
+                docker image rm "$current" || true
+            fi
+        fi
+        exit 0
+    fi
+    sleep 3
+done
+echo "Health check failed: $sha" >&2
+exit 1

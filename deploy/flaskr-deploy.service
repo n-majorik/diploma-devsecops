@@ -1,0 +1,13 @@
+[Unit]
+Description=Deploy Flaskr from GHCR
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/local/sbin/flaskr-deploy
+Environment=GIT_TERMINAL_PROMPT=0
+TimeoutStartSec=10min
