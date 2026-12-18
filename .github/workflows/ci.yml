@@ -83,7 +83,9 @@ jobs:
       - name: Проверить собранный образ Flaskr в Trivy
         run: |
           mkdir -p reports
-          docker save "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q web)")" -o "$RUNNER_TEMP/flaskr.tar"
+          image_id=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q web)")
+          docker tag "$image_id" "flaskr:$GITHUB_SHA"
+          docker save "flaskr:$GITHUB_SHA" -o "$RUNNER_TEMP/flaskr.tar"
           docker run --rm -v "$RUNNER_TEMP/flaskr.tar:/flaskr.tar:ro" "$TRIVY_IMAGE" \
             image --input /flaskr.tar --scanners vuln --format json > reports/trivy-image.json
           python3 security/checks.py image
@@ -95,6 +97,15 @@ jobs:
           path: reports/trivy-image.json
           if-no-files-found: error
           retention-days: 30
+      - name: Сохранить проверенный образ для публикации
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaskr-image
+          path: ${{ runner.temp }}/flaskr.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
       - name: Показать журнал при ошибке
         if: failure()
         run: docker compose logs
@@ -177,3 +188,110 @@ jobs:
           path: reports/*.json
           if-no-files-found: error
           retention-days: 30
+
+  gateway:
+    name: Security Gateway
+    needs: [test, sast, security-checks, container]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      JOB_RESULTS: >-
+        {"test":"${{ needs.test.result }}","sast":"${{ needs.sast.result }}",
+        "security-checks":"${{ needs.security-checks.result }}","container":"${{ needs.container.result }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: "*-report*"
+          merge-multiple: true
+          path: reports
+      - name: Принять решение по отчётам
+        if: always()
+        run: python3 security/gateway.py
+      - name: Вывести решение и рекомендации
+        if: always()
+        run: cat gateway/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Проверить блокировку на копии отчётов
+        run: |
+          demo=$(mktemp -d)
+          cp -r reports "$demo/"
+          cd "$demo"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("zap.json")
+          data = json.loads(path.read_text())
+          data["alerts"].append({"risk": "High", "pluginId": "demo"})
+          path.write_text(json.dumps(data))
+          PY
+          status=0
+          python3 "$GITHUB_WORKSPACE/security/gateway.py" > demo.log || status=$?
+          test "$status" = 1
+          jq -e '.decision == "BLOCK" and .errors == [] and .counts.zap.HIGH >= 1' gateway/decision.json
+          cp gateway/decision.json "$GITHUB_WORKSPACE/gateway/demo-high.json"
+          echo "::notice title=Тест Security Gateway::High → BLOCK"
+      - name: Сохранить решение и рекомендации
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-gateway
+          path: gateway/
+          if-no-files-found: error
+          retention-days: 30
+
+  comment:
+    needs: gateway
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    concurrency: gateway-comment-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: security-gateway
+          path: gateway
+      - name: Обновить комментарий в Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$HEAD_SHA" || exit 0
+          echo >> gateway/summary.md
+          echo "[Прогон для $HEAD_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> gateway/summary.md
+          endpoint="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
+          id=$(gh api --paginate "$endpoint" --jq '.[] | select(.user.login=="github-actions[bot]" and (.body | startswith("<!-- flaskr-security-gateway -->"))) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@gateway/summary.md --silent
+          else
+            gh api -X POST "$endpoint" -F body=@gateway/summary.md --silent
+          fi
+
+  publish:
+    needs: gateway
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: flaskr-image
+      - name: Опубликовать проверенный образ по SHA коммита
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker load -i flaskr.tar
+          tag="ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA"
+          docker tag "flaskr:$GITHUB_SHA" "$tag"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$tag"
+          docker manifest inspect "$tag" > /dev/null
+          echo "::notice title=GHCR::$tag"
