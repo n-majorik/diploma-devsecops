@@ -51,6 +51,31 @@ jobs:
           curl -fsS "$base/" | grep -F 'persistence-check'
           docker compose up --force-recreate --wait --wait-timeout 90
           curl -fsS "$base/" | grep -F 'persistence-check'
+      - name: Запустить ZAP и проверить маршруты Flaskr
+        run: |
+          mkdir -p reports
+          docker compose exec -T web python -c '
+          from wsgi import app
+          for rule in app.url_map.iter_rules():
+              for method in rule.methods - {"HEAD", "OPTIONS"}:
+                  print(method, rule.rule)
+          ' > routes.txt
+          export ZAP_API_KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$ZAP_API_KEY"
+          docker run -d --name zap --network host ghcr.io/zaproxy/zaproxy:stable \
+            zap.sh -daemon -host 127.0.0.1 -port 8090 -config api.key="$ZAP_API_KEY"
+          python3 security/dast.py
+      - name: Сохранить отчёты DAST
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dast-reports
+          path: reports/zap.*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Остановить ZAP
+        if: always()
+        run: docker rm -f zap
       - name: Показать журнал при ошибке
         if: failure()
         run: docker compose logs
