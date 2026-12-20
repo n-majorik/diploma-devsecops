@@ -1,0 +1,1 @@
+{"name":"flaskr-lint","private":true,"dependencies":{"@eslint/js":"10.0.1","eslint":"10.17.0","globals":"16.5.0","parse5":"8.1.1","stylelint":"16.26.1","stylelint-config-standard":"38.0.0"}}

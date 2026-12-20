@@ -37,6 +37,27 @@ jobs:
           python -m pip install -r requirements.txt ".[test]"
           python -m pytest -q
 
+  lint:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 7
+    steps:
+      - *source
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: npm ci --prefix security/lint --ignore-scripts --no-audit --no-fund
+      - name: ESLint, Stylelint и ShellCheck
+        run: node security/lint/check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: lint-results
+          path: lint-results/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
   container:
     needs: test
     runs-on: ubuntu-latest

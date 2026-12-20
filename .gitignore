@@ -19,3 +19,6 @@ build/
 *.sqlite
 *.sqlite3
 .venv-cache/
+
+node_modules/
+lint-results/

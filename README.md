@@ -168,3 +168,16 @@ sudo /opt/flaskr-certbot/bin/certbot certificates
 При необходимости приостановите автоматические обновления командой `sudo systemctl stop flaskr-deploy.timer`. Для возобновления выполните `sudo systemctl start flaskr-deploy.timer`. Обновления файлов из `deploy/` требуют повторной установки на ВМ. По таймеру обновляется только контейнер приложения.
 
 Первый запуск на ВМ выполнен после [проверки № 19](https://github.com/n-majorik/diploma-devsecops/actions/runs/50386288624). В журнале сервера зафиксированы SHA `7f19551bab205a221ab03df49f1abd4876b34851` и digest `sha256:59d88728ac5258a7f63df91a48b648657af22b62ad4ff0bbedff7b3c46db6bc9`. При проверке снаружи HTTP вернул 308, а HTTPS на `/hello` вернул 200.
+
+## Дополнительные проверки
+
+Задание `lint` выполняется параллельно с тестами. ESLint проверяет JavaScript, в том числе обработчик подтверждения удаления в шаблоне Jinja. Stylelint проверяет CSS, ShellCheck — оба сценария Bash в `deploy/`. Сводка видна в GitHub Actions, подробности сохраняются в артефакте `lint-results` на 30 дней.
+
+Замечания и сбои этих трёх проверок не блокируют публикацию. При сбое в журнале появляется ошибка, а при успешном анализе — число проверенных объектов и замечаний. Security Gateway не читает эти отчёты.
+
+Для повторения из корня проекта нужны Node.js 24 и ShellCheck в PATH.
+
+```bash
+npm ci --prefix security/lint --ignore-scripts --no-audit --no-fund
+node security/lint/check.mjs
+```
